@@ -1,0 +1,2 @@
+# Rename/copy this content into a local `.env` file in the project root.
+# Get API_ID and API_HASH from https://my.telegram.org -> API development tools.

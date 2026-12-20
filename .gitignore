@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Secrets & Telegram session
+.env
+*.session
+*.session-journal
+
+# Data & Model Artifacts
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+models/*.pt
+models/*.pth
+outputs/
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.jpg
