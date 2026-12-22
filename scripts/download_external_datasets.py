@@ -95,8 +95,43 @@ def download_nih_sample(dest_dir: Path, per_class: int, target_classes: list[str
 
     counts: Counter[str] = Counter()
     target_set = set(target_classes)
-    print(f"\nStreaming NIH ChestX-ray14 (target: {per_class}/class for {len(target_classes)} classes)...")
-    ds = load_dataset("alkzar90/NIH-Chest-X-ray-dataset", split="train", streaming=True)
+    # timm/nih-chest-xray-14 uses native Parquet format (no deprecated .py dataset script)
+    dataset_id = "timm/nih-chest-xray-14"
+    print(f"\nStreaming {dataset_id} (target: {per_class}/class for {len(target_classes)} classes)...")
+    ds = load_dataset(dataset_id, split="train", streaming=True)
+
+    # Map label indices to canonical names dynamically if feature metadata is available
+    index_to_canonical: dict[int, str] = {i: name for i, name in enumerate(NIH_LABEL_NAMES)}
+    hf_features = getattr(ds, "features", None) or {}
+    label_feat = hf_features.get("labels") or hf_features.get("label")
+    raw_names = None
+    if label_feat is not None:
+        if hasattr(label_feat, "feature") and hasattr(label_feat.feature, "names"):
+            raw_names = label_feat.feature.names
+        elif hasattr(label_feat, "names"):
+            raw_names = label_feat.names
+    if raw_names:
+        nih_alias = {
+            "atelectasis": "atelectasis",
+            "cardiomegaly": "cardiomegaly",
+            "effusion": "pleural_effusion",
+            "infiltration": "infiltration",
+            "mass": "tumor_mass",
+            "nodule": "nodule",
+            "pneumonia": "pneumonia",
+            "pneumothorax": "pneumothorax",
+            "consolidation": "consolidation",
+            "edema": "edema",
+            "emphysema": "emphysema",
+            "fibrosis": "fibrosis_interstitial",
+            "pleural_thickening": "pleural_thickening",
+            "hernia": "hernia_chilaiditi",
+            "no finding": "normal",
+        }
+        index_to_canonical = {
+            i: nih_alias.get(str(n).strip().lower(), str(n).strip().lower())
+            for i, n in enumerate(raw_names)
+        }
 
     scanned = 0
     for item in tqdm(ds, total=max_scan, desc="Streaming NIH"):
@@ -106,15 +141,23 @@ def download_nih_sample(dest_dir: Path, per_class: int, target_classes: list[str
         if all(counts[c] >= per_class for c in target_classes):
             break
 
-        labels = item.get("labels") or []
-        # Keep only unambiguous single-label images (avoids multi-label confusion)
-        if len(labels) != 1:
+        labels = item.get("labels")
+        if labels is None:
+            labels = item.get("label")
+        if labels is None:
             continue
-        idx = int(labels[0])
-        if idx < 0 or idx >= len(NIH_LABEL_NAMES):
+        if isinstance(labels, int):
+            labels = [labels]
+        # In timm/nih-chest-xray-14, empty list [] means "No Finding" (normal)
+        if len(labels) == 0:
+            cls_name = "normal"
+        elif len(labels) == 1:
+            idx = int(labels[0])
+            cls_name = index_to_canonical.get(idx)
+        else:
+            # Skip multi-label images to avoid ambiguous single-label assignment
             continue
-        cls_name = NIH_LABEL_NAMES[idx]
-        if cls_name not in target_set or counts[cls_name] >= per_class:
+        if not cls_name or cls_name not in target_set or counts[cls_name] >= per_class:
             continue
 
         img = item["image"].convert("L")

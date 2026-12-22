@@ -1,0 +1,111 @@
+# Radio AI — Project Progress Log
+
+**Last updated:** 2026-12-22  
+**Workspace:** `C:\Users\Abdellah sebti\Desktop\radio ai`  
+**Hardware:** NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM, CUDA 13.3 driver; PyTorch CUDA `cu126` in `.venv-win`)  
+**Current status:** Unbalanced 21-class `DenseNet121` run **completed (Epoch 20)**, audited (`best_model-report.txt`: 0 safety issues), evaluated (confusion matrix reviewed), and figures generated. Ready to launch balanced 17-class comparison run.
+
+---
+
+## 1. Completed Milestones
+
+- **Project scaffold & serving stack:** Created modular PyTorch pipeline (`src/dataset.py`, `src/model.py`, `src/gradcam.py`, `src/train.py`, `src/evaluate.py`), FastAPI service (`api/main.py` with `/health`, `/predict`, optional base64 Grad-CAM overlays), and declarative config (`config/config.yaml`).
+- **Telegram ingestion (`@radiographiethoraciquedrhouri`):** Scraped **5,002** raw images alongside captions and comment threads (`data/raw/dataset.csv`, ~2.6 MB; `data/raw/dataset.jsonl`, ~3.1 MB), preserving `is_channel_author` attribution for Dr. Houri's bilingual French/English diagnoses.
+- **Cleaning & preliminary classification (`scripts/clean_and_classify.py`):** Filtered out 0-comment posts and non-radiograph quiz/infographic cards using HSV color saturation, contrast checks, and optional OCR text-density filtering (`tesseract`), retaining **1,012** cleaned chest X-rays (`data/cleaned/images/`, `clean_dataset.csv`, `rejected_report.csv`, `class_summary.csv`).
+- **Telegram-only baseline (`data/processed_telegram/`, 11 classes):**
+  - Split: **459** train / **99** val / **99** test (**657** images).
+  - Model: `DenseNet121` (ImageNet pretrained, inverse-frequency weighted `CrossEntropyLoss`, `AdamW`, cosine LR).
+  - Saved backup checkpoint: `models/best_model_telegram_only.pt` (28.46 MB, epoch 14).
+  - Best validation metrics: Epoch 14 `val auc = 0.8207`, `val loss = 1.8554`, `val acc = 48.48%`, `val f1 = 0.4215` (peak `val acc = 52.53%`, `val f1 = 0.4638` at epoch 19; train hit `91.29%` acc / `0.3530` loss — textbook small-data overfitting).
+  - Held-out test metrics (**99 images**):
+    - **Accuracy:** `58.59%`
+    - **Macro-F1:** `0.5061` | **Weighted-F1:** `0.5733`
+    - **Macro OvR ROC-AUC:** **`0.8744`**
+    - Strongest classes: `emphysema` (`F1 = 0.8750`, n=9), `atelectasis` (`0.8571`, n=8), `hernia_chilaiditi` (`0.7692`, n=6), `hydatid_cyst` (`0.6500`, n=19), `pleural_effusion` (`0.6250`, n=14), `pneumothorax` (`0.6250`, n=7), `tuberculosis` (`0.5926`, n=14).
+    - Weakest classes (data-starved): `normal` (`0.0000`, n=2), `pneumonia` (`0.0000`, n=6), `tumor_mass` (`0.2400`, n=11), `cardiomegaly` (`0.3333`, n=3).
+- **External dataset expansion:**
+  - **NIH ChestX-ray14 (`timm/nih-chest-xray-14`):** Downloaded all **42 / 42 Parquet shards (20.15 GB)** via `scripts/download_full_nih.py` (`huggingface_hub.snapshot_download`) and extracted all **112,120** PNG images (`91,324` single-label + `20,796` in `data/external/nih_full/multilabel/`). Fixed empty label list `[]` → `normal`.
+  - **Kaggle Pneumonia (`paultimothymooney/chest-xray-pneumonia`):** Downloaded into `data/external/kaggle_pneumonia/` (**5,856** unique images after deduplicating nested `chest_xray/` copies in `merge_datasets.py`).
+  - **Kaggle TB (`tawsifurrahman/tuberculosis-tb-chest-xray-dataset`):** Downloaded into `data/external/kaggle_tb/` (**4,200** images: Normal + Tuberculosis).
+- **Unbalanced 21-class multi-source run (`data/processed/`, completed):**
+  - Model: `DenseNet121` (`dropout=0.3`, `img_size=224`), raw inverse-frequency weights (pre-patch), 20 epochs.
+  - Checkpoint audit (`best_model-report.txt`): `27.2 MB`, `728` tensors, **`7,096,014` parameters**, **ISSUES (0)** — safe imports only (`OrderedDict`, `_rebuild_tensor_v2`, `FloatStorage`, `LongStorage`). Harmless alias: `gradcam_layer.weight` (`[32, 128, 3, 3]`, `36,864` params) saved alongside `denseblock4.denselayer16.conv2.weight`.
+  - Final saved checkpoint (**Epoch 20**): `val loss = 1.7210`, `val acc = 41.01%`, `val f1 = 0.2808`, `val auc = None` *(improved over Epoch 14 peek: `val loss = 1.7295`, `val f1 = 0.2770`, `val acc = 41.85%`)*.
+  - `src/evaluate.py` bug fix: `data/processed/test/` contains `scoliosis_deformity` (1 sample, absent from `train/`), which shifted alphabetical indices for `tuberculosis` and `tumor_mass`. Patched `src/evaluate.py` to align test folders to `ckpt["class_names"]` by name, skip test-only classes with a warning, and scale confusion matrix layout for 21 classes.
+  - Confusion matrix findings (`outputs/confusion_matrix.png`):
+    - **Extreme `normal` bleed:** `3,943` correct out of `~9,819` (~40% recall); aggressive unsmoothed weights pushed thousands of `normal` X-rays into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603, `cardiomegaly`: 506, `tumor_mass`: 387, `hernia_chilaiditi`: 361, `edema`: 341).
+    - **Source-confounding signal:** Strong recall on Kaggle/Telegram-dominated classes — `tuberculosis` (`113/119`, ~95%), `pneumonia` (`643/756`, ~85%), `hydatid_cyst` (`14/19`, ~74%; errors confined to Telegram-heavy `tuberculosis`: 3, `fracture_trauma`: 1, `tumor_mass`: 1) — compared to heavy within-NIH overlap (`consolidation`: 345 correct vs. 337 `normal`, 131 `atelectasis`; `pleural_effusion`: 34 correct vs. 43 `consolidation`).
+    - **Zero-recall tail classes:** `abscess` (0/1), `dextrocardia` (0/1), `fracture_trauma` (0/2); `hydropneumothorax` (1/2).
+- **Utility, inference & upgrade scripts:**
+  - Created `scripts/remove_corrupted_images.py` to remove truncated PNGs (`OSError: image file is truncated`).
+  - Created `scripts/predict_and_box.py` (single-image inference with native Windows file picker defaulting to `data/processed/test/`, Grad-CAM heatmap overlay, red bounding box localization, Top-5 probabilities, and auto-open 3-panel PNG output).
+  - **Option 2 built (multi-label pipeline):** Created `scripts/build_multilabel_manifest.py` (unlocks all `20,796` NIH multi-label rows alongside Telegram, Kaggle TB, and Kaggle Pneumonia) and `src/train_multilabel.py` (`BCEWithLogitsLoss`, smoothed `pos_weight` `[1.0, 5.0]`, higher resolution `--img-size 320`, frozen-backbone warmup, differential LR, CLAHE, border crop, validation threshold tuning).
+  - **Option 3 built (opt-in training & shortcut controls):** Extended `src/dataset.py` with opt-in `ApplyCLAHE` and `BorderCrop` transforms; extended `src/train.py` with opt-in `--loss focal`, `--focal-gamma`, `--label-smoothing`, `--freeze-epochs`, `--backbone-lr-mult`, `--clahe`, `--border-crop`, `--img-size`, `--save-prefix`, and per-epoch JSON history flushing.
+  - Added `--init-from <ckpt.pt>` and `--lr <rate>` to `src/train.py`.
+  - Updated `src/dataset.py` with smoothed inverse-sqrt class weights clamped to `[0.5, 5.0]` (ready for Option 1).
+  - Updated `scripts/plot_paper_figures.py` with configurable `--title` flag (fixed hardcoded `"Telegram-Only Baseline"` label).
+  - Generated 3 paper figures in `outputs/figures/` (`fig_learning_curves.png`, `fig_telegram_distribution.png`, `fig_dataset_distribution.png`).
+  - Created IEEE-style research paper draft (`docs/paper_draft.md`) and blueprint (`docs/paper_blueprint.md`).
+
+---
+
+## 2. Current Datasets on Disk
+
+| Dataset / Split | Path | Images | Notes |
+| :--- | :--- | :---: | :--- |
+| Raw Telegram | `data/raw/images/` | 5,002 | Posts + comments from `@radiographiethoraciquedrhouri` |
+| Cleaned Telegram | `data/cleaned/images/` | 1,012 | Filtered for comments + X-ray appearance |
+| Telegram-only splits | `data/processed_telegram/` | 657 | 459 train / 99 val / 99 test (11 classes) |
+| NIH sample (legacy) | `data/external/nih_sample/` | 2,504 | Skipped automatically when `nih_full/` exists |
+| NIH full (extracted) | `data/external/nih_full/` | 112,120 | 91,324 single-label + 20,796 `multilabel/` |
+| Kaggle Pneumonia | `data/external/kaggle_pneumonia/` | 5,856 unique | 17,568 files on disk incl. nested copies |
+| Kaggle TB | `data/external/kaggle_tb/` | 4,200 | Normal + Tuberculosis |
+
+### Unbalanced 21-Class Merge (`data/processed/`) — Completed
+Train / Val counts (note: `scoliosis_deformity` had 1 image in `test/` only, skipped during aligned evaluation):
+- `normal`: 45,821 / 9,819 *(65,459 total across manifest)*
+- `consolidation`: 6,683 / 1,432 *(9,547 total)*
+- `pneumonia`: 3,530 / 756 *(5,042 total)*
+- `atelectasis`: 2,985 / 640 *(4,265 total)*
+- `tumor_mass`: 2,821 / 605 *(4,031 total)*
+- `emphysema`: 1,935 / 415 *(2,765 total)*
+- `hernia_chilaiditi`: 1,561 / 335 *(2,231 total)*
+- `edema`: 1,497 / 321 *(2,139 total)*
+- `pleural_effusion`: 984 / 211 *(1,406 total)*
+- `fibrosis_interstitial`: 795 / 170 *(1,135 total)*
+- `cardiomegaly`: 777 / 167 *(1,111 total)*
+- `nodule`: 624 / 134 *(892 total)*
+- `tuberculosis`: 554 / 119 *(792 total)*
+- `infiltration`: 440 / 94 *(628 total)*
+- `pleural_thickening`: 226 / 48 *(322 total)*
+- `pneumothorax`: 108 / 23 *(154 total)*
+- `hydatid_cyst`: 89 / 19 *(127 total)*
+- `hydropneumothorax`: 8 / 2 *(12 total — tiny)*
+- `fracture_trauma`: 6 / 2 *(10 total — tiny)*
+- `abscess`: 2 / 1 *(4 total — tiny)*
+- `dextrocardia`: 1 / 1 *(3 total — tiny)*
+
+*Learning curve diagnosis:* Train loss fell `2.25 → ~0.96`, while val loss stalled at `1.72–1.90` and val Macro-F1 flatlined at `~0.28` from Epoch 8 onward.
+
+---
+
+## 3. Planned Next Steps
+
+### A. Archive Unbalanced 21-Class Run
+- [ ] Back up checkpoint (`Copy-Item models\best_model.pt models\best_model_unbalanced_21cls.pt`) and history (`Copy-Item outputs\training_history.json outputs\training_history_unbalanced_21cls.json`).
+- [ ] Record exact text `Test Classification Report` (precision / Macro-F1 / Weighted-F1 / ROC-AUC) from `python -m src.evaluate` into `progress.md` and `docs/paper_draft.md`.
+- [ ] Re-run `python scripts/plot_paper_figures.py --history outputs\training_history_unbalanced_21cls.json --title "DenseNet121 Training Curves — Unbalanced 21-Class Run"` so the exported figure carries the right title.
+
+### B. Learning Method Upgrades
+- [ ] **Balanced 17-class comparison run:** Re-merge with `--min-class-count 50 --max-per-class 3000 --clean-output` (drops the 5 tiny classes and caps `normal` / huge classes), run `remove_corrupted_images.py`, and train with the smoothed inverse-sqrt class weights already in `src/dataset.py`.
+- [ ] **Loss improvements:** Test label smoothing (`0.05–0.1`) and/or Focal Loss for noisy weak labels and hard overlapping opacities (`pneumonia`, `infiltration`, `consolidation`).
+- [ ] **Multi-label pipeline (`BCEWithLogitsLoss`):** Write `scripts/build_multilabel_manifest.py` + `src/train_multilabel.py` to unlock the **20,796** multi-label NIH images currently skipped in `data/external/nih_full/multilabel/`.
+- [ ] **Higher resolution & two-stage fine-tuning:** Fine-tune at `320×320` or `384×384` (for small nodules, pneumothorax lines, and cavitation) with differential learning rates (`backbone` lower LR, `head` higher LR) after a short frozen-backbone warmup.
+- [ ] **Shortcut-resistant preprocessing:** Test CLAHE contrast normalization, light border cropping, and disabling `RandomHorizontalFlip` if laterality-sensitive classes are included.
+
+### C. Research Paper & Study Rigor
+- [ ] **Controlled ablation table (Table III):** Compare (1) Telegram-only baseline, (2) unbalanced 21-class run, (3) balanced 17-class run, and (4) backbone ablation (`DenseNet121` vs. `ResNet50` vs. `EfficientNet-B0`) on the exact same held-out test split.
+- [ ] **Per-source test breakdown:** Use `data/merged/merged_manifest.csv` to report metrics separately for `telegram_drhouri`, `nih_full`, `kaggle_tb`, and `kaggle_pneumonia` test subsets.
+- [ ] **Leakage & Grad-CAM shortcut audit:** Run perceptual hashing (`pHash`/`dHash`) to detect duplicate/follow-up images across splits; visually audit Grad-CAM overlays on `hydatid_cyst` (Telegram-only), `tuberculosis` (Kaggle TB), `pneumonia` (Kaggle Pneumonia), and 2–3 failure cases.
+- [ ] **Calibration & Split Conformal Prediction:** Measure ECE and Brier score (with temperature scaling) and implement conformal prediction sets returning calibrated differential-diagnosis shortlists (e.g., 90%–95% coverage) via the FastAPI endpoint.
+- [ ] **Statistical confidence & figures:** Add 95% bootstrap confidence intervals for Macro-F1 / ROC-AUC and populate remaining `[TBD]` fields in `docs/paper_draft.md`.

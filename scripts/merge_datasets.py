@@ -107,22 +107,24 @@ def collect_kaggle_tb(root: Path) -> list[dict[str, str]]:
     return records
 
 
-def collect_nih_sample(root: Path) -> list[dict[str, str]]:
+def collect_nih_dir(root: Path, source_name: str = "nih_sample") -> list[dict[str, str]]:
     if not root.exists():
         return []
     records: list[dict[str, str]] = []
     for cls_dir in sorted(d for d in root.iterdir() if d.is_dir()):
         label = cls_dir.name.lower()
+        if label == "multilabel":
+            continue
         for p in sorted(cls_dir.iterdir()):
             if not is_image(p):
                 continue
             records.append({
                 "src_path": p.as_posix(),
                 "label": label,
-                "source": "nih_sample",
+                "source": source_name,
                 "id": f"nih_{p.stem}",
             })
-    print(f"Collected {len(records)} sample(s) from NIH sample.")
+    print(f"Collected {len(records)} sample(s) from {source_name} ({root}).")
     return records
 
 
@@ -147,7 +149,10 @@ def main() -> None:
         ext_root = Path(args.external_dir)
         all_records.extend(collect_kaggle_pneumonia(ext_root / "kaggle_pneumonia"))
         all_records.extend(collect_kaggle_tb(ext_root / "kaggle_tb"))
-        all_records.extend(collect_nih_sample(ext_root / "nih_sample"))
+        if (ext_root / "nih_full").is_dir():
+            all_records.extend(collect_nih_dir(ext_root / "nih_full", source_name="nih_full"))
+        else:
+            all_records.extend(collect_nih_dir(ext_root / "nih_sample", source_name="nih_sample"))
 
     if not all_records:
         raise SystemExit("No labeled records found to merge.")

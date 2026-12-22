@@ -8,8 +8,8 @@
 
 ---
 
-> **Manuscript Status:** Draft v0.1 (Architecture & Protocol Stage).  
-> Empirical results, dataset counts, figures, and mathematical derivations marked with `[TBD]` or `<!-- TODO -->` will be populated after the Telegram dataset ingestion completes and model training/evaluation runs finish. No experimental metric in this draft is fabricated.
+> **Manuscript Status:** Draft v0.2 (Baseline & Unbalanced Multi-Source Ablation Complete).  
+> Verified dataset counts, Telegram-only baseline metrics, and unbalanced 21-class validation/confusion-matrix diagnostics are populated. Remaining `[TBD]` fields (exact 21-class test Macro-F1/ROC-AUC, balanced 17-class run, backbone ablations, latency benchmarks) will be filled as those runs complete. No experimental metric in this draft is fabricated.
 
 ---
 
@@ -141,12 +141,13 @@ Phase 2: Explainable Inference (online, FastAPI POST /predict)
 The current prototype frames thoracic diagnosis as **single-label multi-class image classification**: given one chest radiograph $I$, assign one label $\hat{c} \in \{1, \dots, K\}$ and produce calibrated probability scores $p \in [0, 1]^K$ alongside a spatial Grad-CAM heatmap. *(Extension note: if comment inspection reveals substantial co-occurring pathologies per image, the output head can be switched to multi-label `BCEWithLogitsLoss` with per-class sigmoid thresholds without modifying the API or Grad-CAM hook structure.)*
 
 ### B. Dataset Profile
-`[TBD: Populate exact counts after scraping and cleaning @radiographiethoraciquedrhouri.]`
-- Source channel: `https://t.me/radiographiethoraciquedrhouri` (French-language thoracic radiography teaching channel).
-- Total scanned posts: `[TBD]`
-- Image posts retained / excluded: `[TBD]`
-- Posts with linked comments / channel-author replies: `[TBD]`
-- Final class distribution (`train / val / test`): `[TBD]`
+- **Primary source (`@radiographiethoraciquedrhouri`):** `https://t.me/radiographiethoraciquedrhouri` — **5,002** raw images scraped with bilingual French/English comment threads; **1,012** retained after 0-comment and non-radiograph filtering (`299` `unclassified` and `17` `mcq_only` excluded from training).
+- **Telegram-only baseline split (`data/processed_telegram/`, 11 classes):** **657** images (**459** train / **99** val / **99** test).
+- **External expansion:**
+  - **NIH ChestX-ray14 (`timm/nih-chest-xray-14`):** **112,120** PNG images extracted from 42 Parquet shards (20.15 GB): **91,324** single-label + **20,796** reserved in `multilabel/`.
+  - **Kaggle Pneumonia (`paultimothymooney/chest-xray-pneumonia`):** **5,856** unique images (`1,583` Normal, `4,273` Pneumonia).
+  - **Kaggle TB (`tawsifurrahman/tuberculosis-tb-chest-xray-dataset`):** **4,200** images (`3,500` Normal, `700` Tuberculosis).
+- **Unbalanced merged corpus (`data/processed/`, 21 trained classes):** Total class imbalance spans **65,459** `normal` down to **1** `scoliosis_deformity` (test-only, skipped during name-aligned evaluation), **3** `dextrocardia`, and **4** `abscess`. `hydatid_cyst` (**127** images) is unique to `@radiographiethoraciquedrhouri`.
 
 ### C. Design Choices
 Table I summarizes the core architectural decisions and their rationale.
@@ -189,24 +190,28 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 | `src/gradcam.py` | Native PyTorch Grad-CAM engine | `[TBD]` |
 | `src/train.py` / `src/evaluate.py` | Training, metrics, confusion matrix | `[TBD]` |
 | `api/main.py` | FastAPI `/health` and `/predict` server | `[TBD]` |
-| `models/best_model.pt` | Best serialized checkpoint (`DenseNet121`) | `[TBD MB]` |
+| `models/best_model_telegram_only.pt` | Telegram-only 11-class baseline checkpoint (`DenseNet121`, ep. 14) | `28.46 MB` |
+| `models/best_model.pt` | Unbalanced 21-class checkpoint (`DenseNet121`, ep. 20, `7,096,014` params) | `27.2 MB` |
 
-**TABLE III. Backbone comparison on held-out test split `[TBD — populate after training]`.**
+**TABLE III. Experiment comparison on held-out test / validation splits (in progress).**
 
-| Metric | `DenseNet121` | `ResNet50` | `EfficientNet-B0` |
-| :--- | :---: | :---: | :---: |
-| Parameters (M) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Checkpoint Size (MB) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Accuracy (%) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Macro-F1 (%) | `[TBD]` | `[TBD]` | `[TBD]` |
-| ROC-AUC (macro OvR) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Latency w/o Grad-CAM (ms) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Latency w/ Grad-CAM (ms) | `[TBD]` | `[TBD]` | `[TBD]` |
-| Holdout Test Samples ($N_{\text{test}}$) | `[TBD]` | `[TBD]` | `[TBD]` |
+| Metric | `DenseNet121` (Telegram-only, 11 cls) | `DenseNet121` (Unbalanced, 21 cls) | `DenseNet121` (Balanced, 17 cls) | `ResNet50` / `EfficientNet-B0` |
+| :--- | :---: | :---: | :---: | :---: |
+| Parameters (M) | ~7.10 | `7.10` | `[TBD]` | `[TBD]` |
+| Checkpoint Size (MB) | `28.46` | `27.2` | `[TBD]` | `[TBD]` |
+| Val Accuracy (%) | `48.48` (ep. 14) | `41.01` (ep. 20) | `[TBD]` | `[TBD]` |
+| Val Macro-F1 | `0.4215` (ep. 14) | `0.2808` (ep. 20) | `[TBD]` | `[TBD]` |
+| Test Accuracy (%) | `58.59` | `[TBD]` | `[TBD]` | `[TBD]` |
+| Test Macro-F1 | `0.5061` | `[TBD]` | `[TBD]` | `[TBD]` |
+| Test ROC-AUC (macro OvR) | `0.8744` | `[TBD]` | `[TBD]` | `[TBD]` |
+| Holdout Test Samples ($N_{\text{test}}$) | `99` | `[TBD]` | `[TBD]` | `[TBD]` |
 
-<!-- TODO: Figure 2 — Training & Validation Loss / Macro-F1 / ROC-AUC curves -->
-<!-- TODO: Figure 3 — Test Confusion Matrix (outputs/confusion_matrix.png) -->
-<!-- TODO: Figure 4 — Qualitative Grad-CAM examples: (a) Input CXR, (b) Heatmap, (c) Correct overlay, (d) Failure-case overlay -->
+*Key diagnostic from unbalanced 21-class confusion matrix (`outputs/confusion_matrix.png`):* Aggressive unsmoothed inverse-frequency class weights degraded `normal` recall to `~40%` (`3,943` correct), pushing thousands of normal radiographs into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603). Simultaneously, recall was disproportionately high on source-isolated classes (`tuberculosis`: `113/119`, `pneumonia`: `643/756`, `hydatid_cyst`: `14/19`), indicating likely dataset-source confounding.
+
+<!-- Figure 2 — Training & Validation curves generated in outputs/figures/fig_learning_curves.png -->
+<!-- Figure 3 — Test Confusion Matrix generated in outputs/confusion_matrix.png -->
+<!-- Figure 4 — Telegram & Merged Dataset Distributions generated in outputs/figures/fig_telegram_distribution.png and fig_dataset_distribution.png -->
+<!-- TODO: Figure 5 — Qualitative Grad-CAM shortcut audit overlays (hydatid_cyst, tuberculosis, pneumonia, failure cases) -->
 
 ---
 
@@ -220,8 +225,8 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 1. **Comment-derived weak labels:** Diagnoses extracted from Telegram reply threads may contain ambiguous phrasing, abbreviations, French synonyms, or unconfirmed hypotheses. Even prioritizing `is_channel_author` replies does not guarantee biopsy- or CT-confirmed ground truth.
 2. **Single-channel curation & spectrum bias:** Educational channels over-represent classic or dramatic presentations while under-representing normal variants, borderline cases, and low-quality portable exams.
 3. **Lack of DICOM metadata & patient-level deduplication:** Compressed JPEGs strip acquisition parameters (projection PA/AP, windowing, patient ID). Follow-up images of the same patient could inadvertently cross splits unless detected via perceptual hashing or manual grouping.
-4. **Embedded visual shortcuts:** Teaching-case images sometimes contain arrows, annotations, or hospital watermarks that a CNN may exploit as spurious cues; Grad-CAM auditing and optional cropping/masking are required to detect this.
-5. **Single-label assumption:** The initial classifier assigns one class per image, whereas real radiographs frequently show co-occurring findings (e.g., cardiomegaly + pleural effusion).
+4. **Embedded visual shortcuts & multi-source confounding:** Teaching-case images sometimes contain arrows, annotations, or watermarks, and merging heterogeneous public archives introduces scanner/compression signatures. In the unbalanced 21-class confusion matrix, `hydatid_cyst` (100% Telegram), `tuberculosis` (predominantly Kaggle TB), and `pneumonia` (predominantly Kaggle Pneumonia) achieved markedly higher recall than overlapping within-NIH findings, underscoring the need for Grad-CAM shortcut auditing and per-source domain-shift evaluation.
+5. **Single-label assumption:** The initial classifier assigns one class per image, whereas real radiographs frequently show co-occurring findings (e.g., cardiomegaly + pleural effusion). The **20,796** multi-label NIH images are held in reserve for a planned `BCEWithLogitsLoss` extension.
 6. **Non-clinical status:** This system is an academic and educational prototype, **not** an approved medical device. Predictions must never replace interpretation by a qualified radiologist or physician.
 
 ### C. Roadmap
