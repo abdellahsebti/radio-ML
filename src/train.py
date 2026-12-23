@@ -24,7 +24,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import yaml
-from sklearn.metrics import f1_score, roc_auc_score
+from sklearn.metrics import f1_score, recall_score, roc_auc_score
 from tqdm import tqdm
 
 from src.dataset import build_dataloaders, compute_class_weights
@@ -146,6 +146,14 @@ def run_epoch(
     f1 = float(f1_score(all_targets, all_preds, average="macro", zero_division=0))
 
     probs_arr = np.asarray(all_probs)
+    all_labels = list(range(probs_arr.shape[1])) if probs_arr.ndim == 2 else None
+    per_class_recall_arr = recall_score(
+        all_targets, all_preds, labels=all_labels, average=None, zero_division=0
+    )
+    recall_macro = float(np.mean(per_class_recall_arr)) if len(per_class_recall_arr) else 0.0
+    min_recall = float(np.min(per_class_recall_arr)) if len(per_class_recall_arr) else 0.0
+    per_class_recall = [round(float(r), 4) for r in per_class_recall_arr]
+
     auc = None
     try:
         if probs_arr.shape[1] == 2:
@@ -155,7 +163,15 @@ def run_epoch(
     except ValueError:
         auc = None
 
-    return {"loss": avg_loss, "acc": acc, "f1": f1, "auc": auc}
+    return {
+        "loss": avg_loss,
+        "acc": acc,
+        "f1": f1,
+        "recall_macro": recall_macro,
+        "min_recall": min_recall,
+        "per_class_recall": per_class_recall,
+        "auc": auc,
+    }
 
 
 def main() -> None:
@@ -173,6 +189,13 @@ def main() -> None:
     parser.add_argument("--clahe", action="store_true", help="Apply CLAHE contrast normalization.")
     parser.add_argument("--border-crop", type=float, default=0.0, help="Trim outer fraction on each border (e.g., 0.04).")
     parser.add_argument("--save-prefix", type=str, default="", help="Optional prefix/suffix for checkpoint & history files.")
+    parser.add_argument(
+        "--select-metric",
+        type=str,
+        default="f1_recall",
+        choices=["f1_recall", "f1", "recall", "auc"],
+        help="Metric used for checkpoint saving and early stopping (f1_recall = 0.5*macro_f1 + 0.5*macro_recall).",
+    )
     args = parser.parse_args()
 
     with open(args.config, "r", encoding="utf-8") as f:
@@ -299,13 +322,22 @@ def main() -> None:
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
 
-        score = val_metrics["auc"] if val_metrics["auc"] is not None else val_metrics["f1"]
+        if args.select_metric == "f1_recall":
+            score = 0.5 * val_metrics["f1"] + 0.5 * val_metrics["recall_macro"]
+        elif args.select_metric == "f1":
+            score = val_metrics["f1"]
+        elif args.select_metric == "recall":
+            score = val_metrics["recall_macro"]
+        else:
+            score = val_metrics["auc"] if val_metrics["auc"] is not None else val_metrics["f1"]
+
         auc_str = f"{val_metrics['auc']:.4f}" if val_metrics["auc"] is not None else "n/a"
         print(
             f"Epoch {epoch:02d}/{train_cfg['epochs']} | "
             f"train loss={train_metrics['loss']:.4f} acc={train_metrics['acc']:.4f} | "
             f"val loss={val_metrics['loss']:.4f} acc={val_metrics['acc']:.4f} "
-            f"f1={val_metrics['f1']:.4f} auc={auc_str}"
+            f"f1={val_metrics['f1']:.4f} rec={val_metrics['recall_macro']:.4f} "
+            f"min_rec={val_metrics['min_recall']:.4f} score({args.select_metric})={score:.4f} auc={auc_str}"
         )
 
         if score > best_score:
@@ -320,13 +352,14 @@ def main() -> None:
                     "class_names": class_names,
                     "epoch": epoch,
                     "val_metrics": val_metrics,
+                    "select_metric": args.select_metric,
                     "loss": args.loss,
                     "clahe": args.clahe,
                     "border_crop": args.border_crop,
                 },
                 ckpt_out_path,
             )
-            print(f"  -> Saved new best checkpoint to {ckpt_out_path}")
+            print(f"  -> Saved new best checkpoint to {ckpt_out_path} ({args.select_metric}={score:.4f})")
         else:
             epochs_no_improve += 1
             if epochs_no_improve >= patience:

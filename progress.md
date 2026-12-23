@@ -1,9 +1,9 @@
 # Radio AI — Project Progress Log
 
-**Last updated:** 2026-12-22  
+**Last updated:** 2026-12-23  
 **Workspace:** `C:\Users\Abdellah sebti\Desktop\radio ai`  
 **Hardware:** NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM, CUDA 13.3 driver; PyTorch CUDA `cu126` in `.venv-win`)  
-**Current status:** Unbalanced 21-class `DenseNet121` run **completed (Epoch 20)**, audited (`best_model-report.txt`: 0 safety issues), evaluated (confusion matrix reviewed), and figures generated. Ready to launch balanced 17-class comparison run.
+**Current status:** **Option 1 (Balanced 17-Class `DenseNet121`) completed & evaluated** — `Test Macro OvR ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`, `Accuracy = 44.47%` on `4,306` held-out test images. **Option 3 (`opt3_17cls`) running** with two-stage warmup, Focal Loss, CLAHE, border cropping, and `--select-metric f1_recall` (`0.5 * Macro-F1 + 0.5 * Macro-Recall`). Option 2 (multi-label `BCEWithLogitsLoss`) scripts are built and queued next.
 
 ---
 
@@ -36,11 +36,21 @@
     - **Extreme `normal` bleed:** `3,943` correct out of `~9,819` (~40% recall); aggressive unsmoothed weights pushed thousands of `normal` X-rays into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603, `cardiomegaly`: 506, `tumor_mass`: 387, `hernia_chilaiditi`: 361, `edema`: 341).
     - **Source-confounding signal:** Strong recall on Kaggle/Telegram-dominated classes — `tuberculosis` (`113/119`, ~95%), `pneumonia` (`643/756`, ~85%), `hydatid_cyst` (`14/19`, ~74%; errors confined to Telegram-heavy `tuberculosis`: 3, `fracture_trauma`: 1, `tumor_mass`: 1) — compared to heavy within-NIH overlap (`consolidation`: 345 correct vs. 337 `normal`, 131 `atelectasis`; `pleural_effusion`: 34 correct vs. 43 `consolidation`).
     - **Zero-recall tail classes:** `abscess` (0/1), `dextrocardia` (0/1), `fracture_trauma` (0/2); `hydropneumothorax` (1/2).
+- **Option 1 — Balanced 17-class run (`data/processed/`, completed):**
+  - Split: capped at `3,000`/class, dropped `< 50`-sample tail classes (`4,306` held-out test images; `450` per capped class).
+  - Model: `DenseNet121` (`models/best_model_balanced_17cls.pt`, `28.51 MB`), smoothed inverse-sqrt class weights `[0.5, 5.0]`, early stopping triggered at Epoch 19 (`train acc = 75.17%`, `train loss = 0.7036`).
+  - Best validation checkpoint (**Epoch 13**): `val loss = 1.8983`, `val acc = 44.59%`, `val f1 = 0.4376`, `val auc = None` (`+0.1568` val Macro-F1 over unbalanced 21-class `0.2808`).
+  - Held-out test metrics (**4,306 images, 17 classes**):
+    - **Accuracy:** `44.47%` | **Weighted-F1:** `0.4429` | **Macro-F1:** **`0.4435`** (`P = 0.4291`, `R = 0.4788`)
+    - **Macro OvR ROC-AUC:** **`0.8640`**
+    - Strongest classes: `pneumonia` (`F1 = 0.9150`, n=450), `tuberculosis` (`0.9127`, n=119), `pneumothorax` (`0.6275`, n=23), `hydatid_cyst` (`0.5556`, n=19), `tumor_mass` (`0.5271`, n=450), `cardiomegaly` (`0.5242`, n=167), `edema` (`0.5007`, n=321).
+    - Weakest (overlapping NIH) classes: `pleural_thickening` (`0.0921`, n=48), `pleural_effusion` (`0.1937`, n=211), `consolidation` (`0.2234`, n=450), `fibrosis_interstitial` (`0.2356`, n=170), `emphysema` (`0.3039`, n=415), `normal` (`0.3250`, n=450).
+  - Confusion matrix & 4 Grad-CAM samples saved to `outputs/confusion_matrix.png` and `outputs/gradcam_samples/`.
 - **Utility, inference & upgrade scripts:**
   - Created `scripts/remove_corrupted_images.py` to remove truncated PNGs (`OSError: image file is truncated`).
   - Created `scripts/predict_and_box.py` (single-image inference with native Windows file picker defaulting to `data/processed/test/`, Grad-CAM heatmap overlay, red bounding box localization, Top-5 probabilities, and auto-open 3-panel PNG output).
   - **Option 2 built (multi-label pipeline):** Created `scripts/build_multilabel_manifest.py` (unlocks all `20,796` NIH multi-label rows alongside Telegram, Kaggle TB, and Kaggle Pneumonia) and `src/train_multilabel.py` (`BCEWithLogitsLoss`, smoothed `pos_weight` `[1.0, 5.0]`, higher resolution `--img-size 320`, frozen-backbone warmup, differential LR, CLAHE, border crop, validation threshold tuning).
-  - **Option 3 built (opt-in training & shortcut controls):** Extended `src/dataset.py` with opt-in `ApplyCLAHE` and `BorderCrop` transforms; extended `src/train.py` with opt-in `--loss focal`, `--focal-gamma`, `--label-smoothing`, `--freeze-epochs`, `--backbone-lr-mult`, `--clahe`, `--border-crop`, `--img-size`, `--save-prefix`, and per-epoch JSON history flushing.
+  - **Option 3 built & checkpoint selection upgraded:** Extended `src/dataset.py` with opt-in `ApplyCLAHE` and `BorderCrop` transforms; extended `src/train.py` with opt-in `--loss focal`, `--focal-gamma`, `--label-smoothing`, `--freeze-epochs`, `--backbone-lr-mult`, `--clahe`, `--border-crop`, `--img-size`, `--save-prefix`, per-epoch JSON history flushing, and Macro-F1 + Per-class Recall checkpoint selection (`recall_macro`, `min_recall`, `per_class_recall`, and `--select-metric f1_recall|f1|recall|auc`, defaulting to `0.5 * macro_f1 + 0.5 * macro_recall`).
   - Added `--init-from <ckpt.pt>` and `--lr <rate>` to `src/train.py`.
   - Updated `src/dataset.py` with smoothed inverse-sqrt class weights clamped to `[0.5, 5.0]` (ready for Option 1).
   - Updated `scripts/plot_paper_figures.py` with configurable `--title` flag (fixed hardcoded `"Telegram-Only Baseline"` label).
@@ -97,11 +107,11 @@ Train / Val counts (note: `scoliosis_deformity` had 1 image in `test/` only, ski
 - [ ] Re-run `python scripts/plot_paper_figures.py --history outputs\training_history_unbalanced_21cls.json --title "DenseNet121 Training Curves — Unbalanced 21-Class Run"` so the exported figure carries the right title.
 
 ### B. Learning Method Upgrades
-- [ ] **Balanced 17-class comparison run:** Re-merge with `--min-class-count 50 --max-per-class 3000 --clean-output` (drops the 5 tiny classes and caps `normal` / huge classes), run `remove_corrupted_images.py`, and train with the smoothed inverse-sqrt class weights already in `src/dataset.py`.
-- [ ] **Loss improvements:** Test label smoothing (`0.05–0.1`) and/or Focal Loss for noisy weak labels and hard overlapping opacities (`pneumonia`, `infiltration`, `consolidation`).
-- [ ] **Multi-label pipeline (`BCEWithLogitsLoss`):** Write `scripts/build_multilabel_manifest.py` + `src/train_multilabel.py` to unlock the **20,796** multi-label NIH images currently skipped in `data/external/nih_full/multilabel/`.
+- [x] **Balanced 17-class comparison run (Option 1):** Re-merged with `--min-class-count 50 --max-per-class 3000 --clean-output` (`4,306` test images), trained with smoothed inverse-sqrt class weights `[0.5, 5.0]`, and evaluated (`models/best_model_balanced_17cls.pt`, `ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`).
+- [/] **Loss, warmup & shortcut controls (Option 3 — running):** `src/train.py` running `opt3_17cls` (`--loss focal --focal-gamma 2.0 --label-smoothing 0.05 --freeze-epochs 2 --backbone-lr-mult 0.2 --clahe --border-crop 0.04 --select-metric f1_recall`).
+- [ ] **Multi-label pipeline (`BCEWithLogitsLoss`, Option 2):** Scripts built (`scripts/build_multilabel_manifest.py`, `src/train_multilabel.py`); pending training run to unlock the **20,796** multi-label NIH images in `data/external/nih_full/multilabel/`.
 - [ ] **Higher resolution & two-stage fine-tuning:** Fine-tune at `320×320` or `384×384` (for small nodules, pneumothorax lines, and cavitation) with differential learning rates (`backbone` lower LR, `head` higher LR) after a short frozen-backbone warmup.
-- [ ] **Shortcut-resistant preprocessing:** Test CLAHE contrast normalization, light border cropping, and disabling `RandomHorizontalFlip` if laterality-sensitive classes are included.
+- [ ] **Shortcut-resistant preprocessing:** Evaluate CLAHE contrast normalization, light border cropping, and disabling `RandomHorizontalFlip` if laterality-sensitive classes are included.
 
 ### C. Research Paper & Study Rigor
 - [ ] **Controlled ablation table (Table III):** Compare (1) Telegram-only baseline, (2) unbalanced 21-class run, (3) balanced 17-class run, and (4) backbone ablation (`DenseNet121` vs. `ResNet50` vs. `EfficientNet-B0`) on the exact same held-out test split.

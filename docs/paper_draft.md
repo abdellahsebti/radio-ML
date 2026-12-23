@@ -8,8 +8,8 @@
 
 ---
 
-> **Manuscript Status:** Draft v0.2 (Baseline & Unbalanced Multi-Source Ablation Complete).  
-> Verified dataset counts, Telegram-only baseline metrics, and unbalanced 21-class validation/confusion-matrix diagnostics are populated. Remaining `[TBD]` fields (exact 21-class test Macro-F1/ROC-AUC, balanced 17-class run, backbone ablations, latency benchmarks) will be filled as those runs complete. No experimental metric in this draft is fabricated.
+> **Manuscript Status:** Draft v0.3 (Option 1 Balanced 17-Class Complete; Option 3 Running).  
+> Verified dataset counts, Telegram-only baseline metrics, unbalanced 21-class validation/confusion-matrix diagnostics, and Option 1 balanced 17-class held-out test metrics (`4,306` images, `ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`) are populated. Option 3 (`opt3_17cls`) is currently training with Macro-F1 + Macro-Recall checkpoint selection (`--select-metric f1_recall`). Remaining `[TBD]` fields (Option 3, multi-label Option 2, backbone ablations, latency benchmarks) will be filled as runs complete. No experimental metric in this draft is fabricated.
 
 ---
 
@@ -90,7 +90,7 @@ Once posts are mapped to target classes under `data/raw/<CLASS_NAME>/`, `scripts
 - `resnet50`: `net.layer4[-1].conv3`
 - `efficientnet_b0`: `net.features[-1][0]`
 
-`src/train.py` optimizes weighted cross-entropy loss with AdamW [8] (`lr = 1e-4`, `weight_decay = 1e-4`), `CosineAnnealingLR`, optional CUDA AMP mixed precision, and early stopping (`patience = 6`) monitoring validation ROC-AUC (falling back to Macro-F1 when AUC is undefined). The best checkpoint (`models/best_model.pt`) bundles `model_state_dict`, `backbone`, `dropout`, `img_size`, `class_names`, `epoch`, and `val_metrics`, preventing label-index drift between training and serving.
+`src/train.py` optimizes class-weighted Cross-Entropy or opt-in Focal Loss (`--loss focal`, `--focal-gamma 2.0`, optional `--label-smoothing 0.05`) with AdamW [8] (`lr = 1e-4`, `weight_decay = 1e-4`), `CosineAnnealingLR`, optional CUDA AMP mixed precision, optional two-stage frozen-backbone warmup (`--freeze-epochs`) with differential backbone learning rate (`--backbone-lr-mult`), and opt-in shortcut-resistant preprocessing (`--clahe`, `--border-crop`). Every epoch computes and logs `macro_f1`, `recall_macro`, `min_recall`, and the full `per_class_recall` vector. Early stopping (`patience = 6`) and checkpoint selection are controlled by `--select-metric` (default `f1_recall = 0.5 * Macro-F1 + 0.5 * Macro-Recall`, with `f1`, `recall`, and `auc` alternatives) to balance precision and sensitivity across rare and overlapping pathologies. The best checkpoint (`models/best_model*.pt`) bundles `model_state_dict`, `backbone`, `dropout`, `img_size`, `class_names`, `epoch`, `val_metrics`, `select_metric`, `loss`, `clahe`, and `border_crop`, preventing label-index drift between training and serving.
 
 <!-- TODO: Add formal math equations block here once training begins:
      (1) Weighted Cross-Entropy Loss
@@ -191,20 +191,22 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 | `src/train.py` / `src/evaluate.py` | Training, metrics, confusion matrix | `[TBD]` |
 | `api/main.py` | FastAPI `/health` and `/predict` server | `[TBD]` |
 | `models/best_model_telegram_only.pt` | Telegram-only 11-class baseline checkpoint (`DenseNet121`, ep. 14) | `28.46 MB` |
-| `models/best_model.pt` | Unbalanced 21-class checkpoint (`DenseNet121`, ep. 20, `7,096,014` params) | `27.2 MB` |
+| `models/best_model_unbalanced_21cls.pt` | Unbalanced 21-class checkpoint (`DenseNet121`, ep. 20, `7,096,014` params) | `27.2 MB` |
+| `models/best_model_balanced_17cls.pt` | Balanced 17-class checkpoint (`DenseNet121`, Option 1) | `28.51 MB` |
 
 **TABLE III. Experiment comparison on held-out test / validation splits (in progress).**
 
-| Metric | `DenseNet121` (Telegram-only, 11 cls) | `DenseNet121` (Unbalanced, 21 cls) | `DenseNet121` (Balanced, 17 cls) | `ResNet50` / `EfficientNet-B0` |
+| Metric | `DenseNet121` (Telegram-only, 11 cls) | `DenseNet121` (Unbalanced, 21 cls) | `DenseNet121` (Opt. 1 Balanced, 17 cls) | `DenseNet121` (Opt. 3 `f1_recall`, 17 cls) |
 | :--- | :---: | :---: | :---: | :---: |
-| Parameters (M) | ~7.10 | `7.10` | `[TBD]` | `[TBD]` |
-| Checkpoint Size (MB) | `28.46` | `27.2` | `[TBD]` | `[TBD]` |
-| Val Accuracy (%) | `48.48` (ep. 14) | `41.01` (ep. 20) | `[TBD]` | `[TBD]` |
-| Val Macro-F1 | `0.4215` (ep. 14) | `0.2808` (ep. 20) | `[TBD]` | `[TBD]` |
-| Test Accuracy (%) | `58.59` | `[TBD]` | `[TBD]` | `[TBD]` |
-| Test Macro-F1 | `0.5061` | `[TBD]` | `[TBD]` | `[TBD]` |
-| Test ROC-AUC (macro OvR) | `0.8744` | `[TBD]` | `[TBD]` | `[TBD]` |
-| Holdout Test Samples ($N_{\text{test}}$) | `99` | `[TBD]` | `[TBD]` | `[TBD]` |
+| Parameters (M) | ~7.10 | `7.10` | ~7.10 | ~7.10 |
+| Checkpoint Size (MB) | `28.46` | `27.2` | `28.51` | `[TBD — running]` |
+| Val Accuracy (%) | `48.48` (ep. 14) | `41.01` (ep. 20) | `44.59` (ep. 13) | `[TBD — running]` |
+| Val Macro-F1 | `0.4215` (ep. 14) | `0.2808` (ep. 20) | `0.4376` (ep. 13) | `[TBD — running]` |
+| Test Accuracy (%) | `58.59` | `[TBD]` | **`44.47`** | `[TBD — running]` |
+| Test Macro-F1 | `0.5061` | `[TBD]` | **`0.4435`** | `[TBD — running]` |
+| Test Macro Recall | `0.5138` | `[TBD]` | **`0.4788`** | `[TBD — running]` |
+| Test ROC-AUC (macro OvR) | `0.8744` | `[TBD]` | **`0.8640`** | `[TBD — running]` |
+| Holdout Test Samples ($N_{\text{test}}$) | `99` | `[TBD]` | **`4,306`** | **`4,306`** |
 
 *Key diagnostic from unbalanced 21-class confusion matrix (`outputs/confusion_matrix.png`):* Aggressive unsmoothed inverse-frequency class weights degraded `normal` recall to `~40%` (`3,943` correct), pushing thousands of normal radiographs into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603). Simultaneously, recall was disproportionately high on source-isolated classes (`tuberculosis`: `113/119`, `pneumonia`: `643/756`, `hydatid_cyst`: `14/19`), indicating likely dataset-source confounding.
 
