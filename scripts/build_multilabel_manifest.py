@@ -163,7 +163,7 @@ def collect_kaggle_tb(root: Path, max_normal: int, rng: random.Random) -> list[d
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build multi-label manifest (including NIH multi-label rows).")
-    parser.add_argument("--nih-meta", type=str, default="data/external/nih_full/nih_metadata.csv")
+    parser.add_argument("--nih-meta", type=str, default="data/external/nih_full/nih_metadata_verified.csv")
     parser.add_argument("--telegram-csv", type=str, default="data/cleaned/clean_dataset.csv")
     parser.add_argument("--external-dir", type=str, default="data/external")
     parser.add_argument("--out-dir", type=str, default="data/multilabel")

@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.venv-win/
 venv/
 
 # Secrets & Telegram session
@@ -13,6 +14,11 @@ venv/
 # Data & Model Artifacts
 data/raw/*
 data/processed/*
+data/cleaned/
+data/merged/
+data/multilabel/
+data/processed_telegram/
+data/external/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 models/*.pt
@@ -24,4 +30,3 @@ outputs/
 .vscode/
 .idea/
 *.jpg
-/data/external

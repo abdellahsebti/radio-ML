@@ -1,4 +1,4 @@
-"""Run single-image Chest X-Ray inference and draw a red box around the abnormal region using Grad-CAM.
+r"""Run single-image Chest X-Ray inference and draw a red box around the abnormal region using Grad-CAM.
 
 Usage (PowerShell, inside .venv-win):
     # Opens a Windows file picker to select any X-ray image
@@ -34,7 +34,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from src.dataset import get_inference_transform
+from src.dataset import get_inference_transform, get_transforms
 from src.gradcam import GradCAM, overlay_heatmap
 from src.model import ChestXRayModel
 
@@ -165,7 +165,11 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
     class_names: list[str] = ckpt["class_names"]
-    img_size: int = ckpt.get("img_size", 224)
+    img_size: int = int(ckpt.get("img_size", 224))
+    is_multilabel: bool = ckpt.get("mode") == "multilabel"
+    use_clahe: bool = bool(ckpt.get("clahe", False))
+    border_crop: float = float(ckpt.get("border_crop", 0.0))
+    tuned_thresholds = ckpt.get("thresholds")
 
     model = ChestXRayModel(
         num_classes=len(class_names),
@@ -173,33 +177,73 @@ def main() -> None:
         pretrained=False,
         dropout=ckpt.get("dropout", 0.3),
     ).to(device)
-    model.load_state_dict(ckpt["model_state_dict"])
+    model.load_state_dict(ckpt["model_state_dict"], strict=False)
     model.eval()
 
     pil_img = Image.open(img_path).convert("RGB")
     orig_w, orig_h = pil_img.size
-    transform = get_inference_transform(img_size=img_size)
+    if use_clahe or border_crop > 0:
+        _, transform = get_transforms(
+            img_size=img_size,
+            horizontal_flip=False,
+            use_clahe=use_clahe,
+            border_crop=border_crop,
+        )
+    else:
+        transform = get_inference_transform(img_size=img_size)
     tensor = transform(pil_img).unsqueeze(0).to(device)
 
     cam_engine = GradCAM(model, model.gradcam_layer)
     try:
-        heatmap, pred_idx, probs = cam_engine.generate(tensor)
+        if is_multilabel:
+            with torch.no_grad():
+                logits_raw = model(tensor)[0]
+                probs_raw = torch.sigmoid(logits_raw)
+            probs_np = probs_raw.cpu().numpy()
+            # Prefer highest-scoring non-normal class for Grad-CAM if flagged
+            if tuned_thresholds is not None:
+                thr_arr = np.array(tuned_thresholds, dtype=np.float32)
+            else:
+                thr_arr = np.full(len(class_names), 0.5, dtype=np.float32)
+            flagged = [i for i in range(len(class_names)) if probs_np[i] >= thr_arr[i]]
+            flagged_non_normal = [i for i in flagged if class_names[i].lower() != "normal"]
+            if flagged_non_normal:
+                target_idx = max(flagged_non_normal, key=lambda i: probs_np[i])
+            elif flagged:
+                target_idx = max(flagged, key=lambda i: probs_np[i])
+            else:
+                target_idx = int(np.argmax(probs_np))
+            heatmap, pred_idx, _ = cam_engine.generate(tensor, class_idx=target_idx)
+        else:
+            heatmap, pred_idx, probs = cam_engine.generate(tensor)
+            probs_np = probs.cpu().numpy()
+            flagged = []
+            thr_arr = None
     finally:
         cam_engine.remove_hooks()
 
-    probs_np = probs.cpu().numpy()
     pred_label = class_names[pred_idx]
     pred_conf = float(probs_np[pred_idx]) * 100.0
     is_normal = pred_label.lower() == "normal"
 
+    mode_str = "multi-label (sigmoid)" if is_multilabel else "single-label (softmax)"
     print(f"\nImage     : {img_path}")
-    print(f"Checkpoint: {ckpt_path} ({ckpt['backbone']}, {len(class_names)} classes)")
+    print(f"Checkpoint: {ckpt_path} ({ckpt['backbone']}, {len(class_names)} classes, {img_size}px, {mode_str})")
+    print(f"Preproc   : clahe={use_clahe}, border_crop={border_crop}")
     print(f"Device    : {device}")
-    print(f"\nPrediction: {pred_label} ({pred_conf:.1f}%)")
+    print(f"\nTop Focus : {pred_label} ({pred_conf:.1f}%)")
+    if is_multilabel and thr_arr is not None:
+        if flagged:
+            print("\nDetected Findings (prob >= tuned threshold):")
+            for i in sorted(flagged, key=lambda k: probs_np[k], reverse=True):
+                print(f"  * {class_names[i]:22s}: {probs_np[i] * 100:5.1f}%  (thr={thr_arr[i]*100:.0f}%)")
+        else:
+            print("\nDetected Findings: none crossed their tuned threshold.")
     print("\nTop-5 Probabilities:")
     top_k = min(5, len(class_names))
     for i in np.argsort(probs_np)[::-1][:top_k]:
-        print(f"  - {class_names[i]:22s}: {probs_np[i] * 100:5.1f}%")
+        extra = f"  (thr={thr_arr[i]*100:.0f}%)" if (is_multilabel and thr_arr is not None) else ""
+        print(f"  - {class_names[i]:22s}: {probs_np[i] * 100:5.1f}%{extra}")
 
     overlay_img = overlay_heatmap(pil_img, heatmap, alpha=0.4)
 
@@ -231,14 +275,14 @@ def main() -> None:
     axes[0].imshow(pil_img)
     axes[0].set_title(f"Original X-Ray\n{img_path.name}", fontsize=10, fontweight="bold")
     axes[1].imshow(overlay_img)
-    axes[1].set_title(f"Grad-CAM Heatmap\n{pred_label} ({pred_conf:.1f}%)", fontsize=10, fontweight="bold")
+    axes[1].set_title(f"Heatmap\n{pred_label} ({pred_conf:.1f}%)", fontsize=10, fontweight="bold")
     axes[2].imshow(boxed_img)
     axes[2].set_title(box_title, fontsize=10, fontweight="bold")
     for ax in axes:
         ax.axis("off")
 
     fig.suptitle(
-        "Radio AI — Research Prototype (Grad-CAM Weak Localization, NOT for Clinical Diagnosis)",
+        "RESULT",
         fontsize=10.5,
         color="#475569",
         y=0.98,

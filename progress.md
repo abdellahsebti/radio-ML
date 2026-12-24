@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-23  
 **Workspace:** `C:\Users\Abdellah sebti\Desktop\radio ai`  
 **Hardware:** NVIDIA GeForce RTX 4060 Laptop GPU (8 GB VRAM, CUDA 13.3 driver; PyTorch CUDA `cu126` in `.venv-win`)  
-**Current status:** **Option 1 (Balanced 17-Class `DenseNet121`) completed & evaluated** — `Test Macro OvR ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`, `Accuracy = 44.47%` on `4,306` held-out test images. **Option 3 (`opt3_17cls`) running** with two-stage warmup, Focal Loss, CLAHE, border cropping, and `--select-metric f1_recall` (`0.5 * Macro-F1 + 0.5 * Macro-Recall`). Option 2 (multi-label `BCEWithLogitsLoss`) scripts are built and queued next.
+**Current status:** **Option 2 Multi-Label `DenseNet121` (`320×320`, fixed NIH labels) COMPLETED & EVALUATED** on **`9,660` held-out test images** (`models/best_model_multilabel.pt`, `28.51 MB`, Epoch 11): **`Macro ROC-AUC = 0.8706`**, **`Tuned Macro-F1 = 0.4922`**, **`Micro-F1 = 0.5116`**, **`Macro Recall = 0.5601`** (`nih_full` `N=8,499`: **`0.8170`** macro-AUC; `telegram_drhouri` `N=110`: `0.7353`; `kaggle_pneumonia`: `0.9902`; `kaggle_tb`: `0.9960`). Critical NIH label-swap bug fixed (`25,655` PNGs moved, `112,120 / 112,120` matched, `0` missing, `880` bbox rows). Next: Grad-CAM bbox quantitative eval (`BBox_List_2017.csv`), optional `Shenzhen+Montgomery`/`TBX11K` re-merge, and final B&W IEEE PDF rebuild.
 
 ---
 
@@ -67,9 +67,12 @@
 | Cleaned Telegram | `data/cleaned/images/` | 1,012 | Filtered for comments + X-ray appearance |
 | Telegram-only splits | `data/processed_telegram/` | 657 | 459 train / 99 val / 99 test (11 classes) |
 | NIH sample (legacy) | `data/external/nih_sample/` | 2,504 | Skipped automatically when `nih_full/` exists |
-| NIH full (extracted) | `data/external/nih_full/` | 112,120 | 91,324 single-label + 20,796 `multilabel/` |
+| NIH full (extracted) | `data/external/nih_full/` | 112,120 | 91,324 single-label + 20,796 `multilabel/`; includes `Data_Entry_2017.csv` (7.86 MB) & `BBox_List_2017.csv` (92 KB) |
 | Kaggle Pneumonia | `data/external/kaggle_pneumonia/` | 5,856 unique | 17,568 files on disk incl. nested copies |
 | Kaggle TB | `data/external/kaggle_tb/` | 4,200 | Normal + Tuberculosis |
+| Shenzhen + Montgomery | `data/external/shenzhen_montgomery/` | ~800 | Extracted (`585 MB` MC zip + Shenzhen); wired into `merge_datasets.py` |
+| TBX11K | `data/external/tbx11k/TBX11K/` | 11,200 | Extracted (`3.08 GB` zip); `health`/`tb` wired, `extra/` skipped to avoid MC+Shenzhen duplicates |
+| SIIM-ACR Pneumothorax | `data/external/siim_pneumothorax/` | 0 (pending) | Blocked by Kaggle `403` — accept competition rules first |
 
 ### Unbalanced 21-Class Merge (`data/processed/`) — Completed
 Train / Val counts (note: `scoliosis_deformity` had 1 image in `test/` only, skipped during aligned evaluation):
@@ -107,15 +110,17 @@ Train / Val counts (note: `scoliosis_deformity` had 1 image in `test/` only, ski
 - [ ] Re-run `python scripts/plot_paper_figures.py --history outputs\training_history_unbalanced_21cls.json --title "DenseNet121 Training Curves — Unbalanced 21-Class Run"` so the exported figure carries the right title.
 
 ### B. Learning Method Upgrades
-- [x] **Balanced 17-class comparison run (Option 1):** Re-merged with `--min-class-count 50 --max-per-class 3000 --clean-output` (`4,306` test images), trained with smoothed inverse-sqrt class weights `[0.5, 5.0]`, and evaluated (`models/best_model_balanced_17cls.pt`, `ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`).
-- [/] **Loss, warmup & shortcut controls (Option 3 — running):** `src/train.py` running `opt3_17cls` (`--loss focal --focal-gamma 2.0 --label-smoothing 0.05 --freeze-epochs 2 --backbone-lr-mult 0.2 --clahe --border-crop 0.04 --select-metric f1_recall`).
-- [ ] **Multi-label pipeline (`BCEWithLogitsLoss`, Option 2):** Scripts built (`scripts/build_multilabel_manifest.py`, `src/train_multilabel.py`); pending training run to unlock the **20,796** multi-label NIH images in `data/external/nih_full/multilabel/`.
+- [x] **NIH label-swap bug fix (`scripts/fix_nih_labels_and_export_meta.py`):** Corrected 12/14 swapped NIH class indices in `scripts/download_full_nih.py` against Parquet `README.md`, scanned `112,120 / 112,120` rows (`0` missing, `880` bbox rows), moved **25,655** mislabeled single-label PNGs into their true folders (`infiltration`: 9,547, `pleural_effusion`: 3,955, `nodule`: 2,705, `pneumothorax`: 2,194, `tumor_mass`: 2,139, `consolidation`: 1,310, `pleural_thickening`: 1,126, `emphysema`: 892, `fibrosis_interstitial`: 727, `edema`: 628, `pneumonia`: 322, `hernia_chilaiditi`: 110), exported `nih_metadata_verified.csv`, and repointed `scripts/build_multilabel_manifest.py` to read it.
+- [~] **Balanced 17-class comparison run (Option 1 — superseded by NIH fix):** `models/best_model_balanced_17cls.pt` (`ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`) was trained prior to the NIH label-swap correction.
+- [~] **Loss, warmup & shortcut controls (Option 3 — stopped/superseded by NIH fix):** `opt3_17cls` stopped at Ep. 16/20 (peak Ep. 14: `val acc=43.22%`, `val f1=0.4041`, `val rec=0.4464`, `score=0.4253`) once the NIH label swap was caught.
+- [x] **Multi-label pipeline (`BCEWithLogitsLoss`, Option 2 — COMPLETED & EVALUATED, fixed NIH labels):** `models/best_model_multilabel.pt` (`28.51 MB`, Epoch 11, `320×320`, CLAHE + `0.04` border crop + 2-epoch frozen warmup). Full 15-epoch run completed cleanly (`outputs/multilabel_history.json`: best `val ROC-AUC = 0.8728` at Ep. 11; final Ep. 15 `val f1 = 0.5013`, `val loss = 0.3642`, `val auc = 0.8724`, `train f1 = 0.5652`). **Held-out test (`N = 9,660`, `outputs/multilabel_test_report.json`):** **`Macro ROC-AUC = 0.8706`**, default `0.50` `Macro-F1 = 0.4739` / `Micro-F1 = 0.4993`, **tuned** **`Macro-F1 = 0.4922`** / **`Micro-F1 = 0.5116`** (`Macro P = 0.4593`, `Macro R = 0.5601`). Per-source `macro-AUC`: `nih_full` (`N=8,499`) **`0.8170`**, `telegram_drhouri` (`N=110`) **`0.7353`**, `kaggle_pneumonia` (`N=798`) `0.9902` (`micro-F1 = 0.9732`), `kaggle_tb` (`N=253`) `0.9960` (`micro-F1 = 0.6924`). Top per-class AUCs: `tuberculosis` `0.9990` (`F1=0.9067`), `hydatid_cyst` `0.9959` (`n=20`), `hernia_chilaiditi` `0.9524`, `emphysema` `0.9307`, `pneumonia` `0.9176` (`F1=0.8260`), `cardiomegaly` `0.9077`, `pneumothorax` `0.8970` (`F1=0.5444`), `edema` `0.8826`, `pleural_effusion` `0.8715` (`F1=0.6283`). Figure saved: `outputs/figures/fig_multilabel_per_class.png`.
 - [ ] **Higher resolution & two-stage fine-tuning:** Fine-tune at `320×320` or `384×384` (for small nodules, pneumothorax lines, and cavitation) with differential learning rates (`backbone` lower LR, `head` higher LR) after a short frozen-backbone warmup.
 - [ ] **Shortcut-resistant preprocessing:** Evaluate CLAHE contrast normalization, light border cropping, and disabling `RandomHorizontalFlip` if laterality-sensitive classes are included.
 
 ### C. Research Paper & Study Rigor
-- [ ] **Controlled ablation table (Table III):** Compare (1) Telegram-only baseline, (2) unbalanced 21-class run, (3) balanced 17-class run, and (4) backbone ablation (`DenseNet121` vs. `ResNet50` vs. `EfficientNet-B0`) on the exact same held-out test split.
-- [ ] **Per-source test breakdown:** Use `data/merged/merged_manifest.csv` to report metrics separately for `telegram_drhouri`, `nih_full`, `kaggle_tb`, and `kaggle_pneumonia` test subsets.
-- [ ] **Leakage & Grad-CAM shortcut audit:** Run perceptual hashing (`pHash`/`dHash`) to detect duplicate/follow-up images across splits; visually audit Grad-CAM overlays on `hydatid_cyst` (Telegram-only), `tuberculosis` (Kaggle TB), `pneumonia` (Kaggle Pneumonia), and 2–3 failure cases.
+- [ ] **Controlled ablation table (Table III):** Compare (1) Telegram-only baseline, (2) unbalanced 21-class run, (3) balanced 17-class run, and (4) backbone ablation (`DenseNet121` vs. `ResNet50` vs. `EfficientNet-B0`, plus optional `Xception` via `timm`) on the exact same held-out test split.
+- [ ] **Patient-level splitting & demographics (`Data_Entry_2017.csv`):** Group NIH splits by `Patient ID` (`GroupShuffleSplit`) to prevent follow-up leakage across `train/val/test`, and report age, sex, and `PA`/`AP` view distribution plus subgroup ROC-AUC.
+- [ ] **Per-source test breakdown:** Use `data/merged/merged_manifest.csv` to report metrics separately for `telegram_drhouri`, `nih_full`, `kaggle_tb`, `kaggle_pneumonia`, `shenzhen`, `montgomery`, and `tbx11k` test subsets.
+- [ ] **Leakage & quantitative Grad-CAM audit (`BBox_List_2017.csv`):** Run perceptual hashing (`pHash`/`dHash`) to detect duplicate/follow-up images across splits; benchmark Grad-CAM boxes against NIH ground-truth `(x, y, w, h)` boxes (pointing-game accuracy & IoU), and visually audit overlays on `hydatid_cyst` (Telegram-only), `tuberculosis` (Kaggle TB), `pneumonia` (Kaggle Pneumonia), and 2–3 failure cases.
 - [ ] **Calibration & Split Conformal Prediction:** Measure ECE and Brier score (with temperature scaling) and implement conformal prediction sets returning calibrated differential-diagnosis shortlists (e.g., 90%–95% coverage) via the FastAPI endpoint.
 - [ ] **Statistical confidence & figures:** Add 95% bootstrap confidence intervals for Macro-F1 / ROC-AUC and populate remaining `[TBD]` fields in `docs/paper_draft.md`.

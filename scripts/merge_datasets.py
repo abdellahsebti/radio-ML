@@ -128,6 +128,72 @@ def collect_nih_dir(root: Path, source_name: str = "nih_sample") -> list[dict[st
     return records
 
 
+def collect_shenzhen_montgomery(root: Path) -> list[dict[str, str]]:
+    """Collect Shenzhen (CHNCXR_*) and Montgomery (MCUCXR_*) TB/normal images without duplicates."""
+    if not root.exists():
+        return []
+    img_dir = root / "images" / "images"
+    if not img_dir.is_dir():
+        img_dir = root / "images"
+    if not img_dir.is_dir():
+        return []
+
+    records: list[dict[str, str]] = []
+    for p in sorted(img_dir.iterdir()):
+        if not is_image(p):
+            continue
+        stem = p.stem
+        if stem.startswith("CHNCXR_"):
+            source = "shenzhen"
+        elif stem.startswith("MCUCXR_"):
+            source = "montgomery"
+        else:
+            continue
+        # Filename suffix _0 = normal, _1 = tuberculosis
+        if stem.endswith("_0"):
+            label = "normal"
+        elif stem.endswith("_1"):
+            label = "tuberculosis"
+        else:
+            continue
+        records.append({
+            "src_path": p.as_posix(),
+            "label": label,
+            "source": source,
+            "id": f"{source}_{stem}",
+        })
+    print(f"Collected {len(records)} sample(s) from Shenzhen + Montgomery ({img_dir}).")
+    return records
+
+
+def collect_tbx11k(root: Path) -> list[dict[str, str]]:
+    """Collect TBX11K health (normal) and tb (tuberculosis) only; skips extra/ to avoid MC+Shenzhen duplicates."""
+    if not root.exists():
+        return []
+    imgs_root = root / "TBX11K" / "imgs"
+    if not imgs_root.is_dir():
+        imgs_root = root / "imgs"
+    if not imgs_root.is_dir():
+        return []
+
+    records: list[dict[str, str]] = []
+    for folder, label in (("health", "normal"), ("tb", "tuberculosis")):
+        sub = imgs_root / folder
+        if not sub.is_dir():
+            continue
+        for p in sorted(sub.iterdir()):
+            if not is_image(p):
+                continue
+            records.append({
+                "src_path": p.as_posix(),
+                "label": label,
+                "source": "tbx11k",
+                "id": f"tbx11k_{p.stem}",
+            })
+    print(f"Collected {len(records)} sample(s) from TBX11K ({imgs_root}, skipped extra/ to avoid duplicates).")
+    return records
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Merge Telegram + external CXR datasets into train/val/test.")
     parser.add_argument("--telegram-csv", type=str, default="data/cleaned/clean_dataset.csv")
@@ -149,6 +215,8 @@ def main() -> None:
         ext_root = Path(args.external_dir)
         all_records.extend(collect_kaggle_pneumonia(ext_root / "kaggle_pneumonia"))
         all_records.extend(collect_kaggle_tb(ext_root / "kaggle_tb"))
+        all_records.extend(collect_shenzhen_montgomery(ext_root / "shenzhen_montgomery"))
+        all_records.extend(collect_tbx11k(ext_root / "tbx11k"))
         if (ext_root / "nih_full").is_dir():
             all_records.extend(collect_nih_dir(ext_root / "nih_full", source_name="nih_full"))
         else:

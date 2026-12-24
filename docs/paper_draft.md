@@ -8,8 +8,8 @@
 
 ---
 
-> **Manuscript Status:** Draft v0.3 (Option 1 Balanced 17-Class Complete; Option 3 Running).  
-> Verified dataset counts, Telegram-only baseline metrics, unbalanced 21-class validation/confusion-matrix diagnostics, and Option 1 balanced 17-class held-out test metrics (`4,306` images, `ROC-AUC = 0.8640`, `Macro-F1 = 0.4435`) are populated. Option 3 (`opt3_17cls`) is currently training with Macro-F1 + Macro-Recall checkpoint selection (`--select-metric f1_recall`). Remaining `[TBD]` fields (Option 3, multi-label Option 2, backbone ablations, latency benchmarks) will be filled as runs complete. No experimental metric in this draft is fabricated.
+> **Manuscript Status:** Draft v0.5 (Option 2 Multi-Label `320×320` Complete & Evaluated on `9,660` Test Images).  
+> **Key verified results:** After fixing the 12/14 swapped NIH class indices in `scripts/download_full_nih.py` (`25,655` single-label PNGs relocated, `112,120 / 112,120` matched, `0` missing), **Option 2** (`models/best_model_multilabel.pt`, Epoch 11, `320×320`, `BCEWithLogitsLoss`, CLAHE, border crop) achieved **`Macro ROC-AUC = 0.8706`**, **`Tuned Macro-F1 = 0.4922`** (`0.4739` at `0.50` thr), **`Micro-F1 = 0.5116`**, and **`Macro Recall = 0.5601`** on **`9,660`** held-out test images (`nih_full` `N=8,499`: `0.8170` macro-AUC; `telegram_drhouri` `N=110`: `0.7353`; `kaggle_pneumonia` `N=798`: `0.9902`; `kaggle_tb` `N=253`: `0.9960`). Earlier unbalanced 21-class, Option 1, and Option 3 runs remain marked superseded. No experimental metric in this draft is fabricated.
 
 ---
 
@@ -144,9 +144,12 @@ The current prototype frames thoracic diagnosis as **single-label multi-class im
 - **Primary source (`@radiographiethoraciquedrhouri`):** `https://t.me/radiographiethoraciquedrhouri` — **5,002** raw images scraped with bilingual French/English comment threads; **1,012** retained after 0-comment and non-radiograph filtering (`299` `unclassified` and `17` `mcq_only` excluded from training).
 - **Telegram-only baseline split (`data/processed_telegram/`, 11 classes):** **657** images (**459** train / **99** val / **99** test).
 - **External expansion:**
-  - **NIH ChestX-ray14 (`timm/nih-chest-xray-14`):** **112,120** PNG images extracted from 42 Parquet shards (20.15 GB): **91,324** single-label + **20,796** reserved in `multilabel/`.
+  - **NIH ChestX-ray14 (`timm/nih-chest-xray-14`):** **112,120** PNG images extracted from 42 Parquet shards (20.15 GB): **91,324** single-label + **20,796** reserved in `multilabel/`. Supplemented with official Kaggle metadata `Data_Entry_2017.csv` (`Patient ID`, `Follow-up #`, age, sex, `PA`/`AP` view) and `BBox_List_2017.csv` (ground-truth disease bounding boxes).
   - **Kaggle Pneumonia (`paultimothymooney/chest-xray-pneumonia`):** **5,856** unique images (`1,583` Normal, `4,273` Pneumonia).
   - **Kaggle TB (`tawsifurrahman/tuberculosis-tb-chest-xray-dataset`):** **4,200** images (`3,500` Normal, `700` Tuberculosis).
+  - **Shenzhen + Montgomery (extracted, awaiting merge):** Downloaded via Kaggle (`raddar/tuberculosis-chest-xrays-montgomery`, `585 MB` zip + Shenzhen); wired into `scripts/merge_datasets.py` (`CHNCXR_*` / `MCUCXR_*`).
+  - **TBX11K (extracted, awaiting merge):** `usmanshams/tbx-11` (`3.08 GB` zip, `11,200` 512×512 PNGs); wired to read `imgs/health/` and `imgs/tb/` only (skipping `extra/` duplicates of Shenzhen/Montgomery).
+  - **SIIM-ACR Pneumothorax (pending):** Not yet downloaded (`403 Forbidden` until competition rules are accepted).
 - **Unbalanced merged corpus (`data/processed/`, 21 trained classes):** Total class imbalance spans **65,459** `normal` down to **1** `scoliosis_deformity` (test-only, skipped during name-aligned evaluation), **3** `dextrocardia`, and **4** `abscess`. `hydatid_cyst` (**127** images) is unique to `@radiographiethoraciquedrhouri`.
 
 ### C. Design Choices
@@ -196,17 +199,30 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 
 **TABLE III. Experiment comparison on held-out test / validation splits (in progress).**
 
-| Metric | `DenseNet121` (Telegram-only, 11 cls) | `DenseNet121` (Unbalanced, 21 cls) | `DenseNet121` (Opt. 1 Balanced, 17 cls) | `DenseNet121` (Opt. 3 `f1_recall`, 17 cls) |
+| Metric | `DenseNet121` (Telegram-only, 11 cls) | `DenseNet121` (Opt. 1*, 17 cls) | `DenseNet121` (Opt. 3*, 17 cls) | `DenseNet121` (Opt. 2 Multi-Label, `320×320`) |
 | :--- | :---: | :---: | :---: | :---: |
-| Parameters (M) | ~7.10 | `7.10` | ~7.10 | ~7.10 |
-| Checkpoint Size (MB) | `28.46` | `27.2` | `28.51` | `[TBD — running]` |
-| Val Accuracy (%) | `48.48` (ep. 14) | `41.01` (ep. 20) | `44.59` (ep. 13) | `[TBD — running]` |
-| Val Macro-F1 | `0.4215` (ep. 14) | `0.2808` (ep. 20) | `0.4376` (ep. 13) | `[TBD — running]` |
-| Test Accuracy (%) | `58.59` | `[TBD]` | **`44.47`** | `[TBD — running]` |
-| Test Macro-F1 | `0.5061` | `[TBD]` | **`0.4435`** | `[TBD — running]` |
-| Test Macro Recall | `0.5138` | `[TBD]` | **`0.4788`** | `[TBD — running]` |
-| Test ROC-AUC (macro OvR) | `0.8744` | `[TBD]` | **`0.8640`** | `[TBD — running]` |
-| Holdout Test Samples ($N_{\text{test}}$) | `99` | `[TBD]` | **`4,306`** | **`4,306`** |
+| Parameters (M) | ~7.10 | ~7.10 | ~7.10 | ~7.10 |
+| Checkpoint Size (MB) | `28.46` | `28.51` | `[stopped]` | **`28.51`** |
+| Val Loss | `1.8554` (ep. 14) | `1.8983` (ep. 13) | `1.0070` (ep. 14) | **`0.3652`** (ep. 11) |
+| Val Macro-F1 | `0.4215` (ep. 14) | `0.4376` (ep. 13) | `0.4041` (ep. 14) | **`0.4910`** (ep. 11) |
+| Val ROC-AUC | `0.8207` (ep. 14) | `n/a` | `n/a` | **`0.8728`** (ep. 11) |
+| Test Accuracy (%) | `58.59` | `44.47` | `[stopped]` | `[multi-label]` |
+| Test Macro-F1 | `0.5061` | `0.4435` | `[stopped]` | **`0.4922`** (tuned) / `0.4739` (`0.50`) |
+| Test Micro-F1 | — | — | `[stopped]` | **`0.5116`** (tuned) / `0.4993` (`0.50`) |
+| Test Macro Recall | `0.5138` | `0.4788` | `[stopped]` | **`0.5601`** (tuned) |
+| Test ROC-AUC (macro OvR) | `0.8744` | `0.8640` | `[stopped]` | **`0.8706`** |
+| Holdout Test Samples ($N_{\text{test}}$) | `99` | `4,306` | `4,306` | **`9,660`** |
+
+*\*Superseded runs trained prior to discovering and fixing the 12/14 swapped NIH class indices in `scripts/download_full_nih.py` (`25,655` single-label PNGs relocated). Retained strictly for audit history.*
+
+**TABLE IV. Option 2 multi-label per-source held-out test breakdown ($N_{\text{test}} = 9{,}660$).**
+
+| Source Subset | Test $N$ | Macro ROC-AUC | Micro-F1 | Interpretation |
+| :--- | :---: | :---: | :---: | :--- |
+| `nih_full` | `8,499` | **`0.8170`** | `0.4858` | Core multi-label benchmark (14 overlapping adult pathologies) |
+| `telegram_drhouri` | `110` | **`0.7353`** | `0.3842` | Real-world domain shift (compressed/annotated teaching cases) |
+| `kaggle_pneumonia` | `798` | `0.9902` | `0.9732` | Source-homogeneous pediatric archive (shortcut audit target) |
+| `kaggle_tb` | `253` | `0.9960` | `0.6924` | Source-homogeneous TB archive (shortcut audit target) |
 
 *Key diagnostic from unbalanced 21-class confusion matrix (`outputs/confusion_matrix.png`):* Aggressive unsmoothed inverse-frequency class weights degraded `normal` recall to `~40%` (`3,943` correct), pushing thousands of normal radiographs into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603). Simultaneously, recall was disproportionately high on source-isolated classes (`tuberculosis`: `113/119`, `pneumonia`: `643/756`, `hydatid_cyst`: `14/19`), indicating likely dataset-source confounding.
 
@@ -233,10 +249,11 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 
 ### C. Roadmap
 1. **Label curation & audit:** Build a deterministic French medical keyword normalizer plus manual spot-check spreadsheet over `dataset.csv`, measuring inter-annotator agreement on a random subset.
-2. **Deduplication & leakage control:** Run perceptual hashing (`pHash`) across `data/raw/images/` before splitting to cluster near-duplicate/follow-up views.
-3. **Multi-label extension & calibration:** Support `BCEWithLogitsLoss`, temperature scaling for probability calibration (ECE / Brier score), and per-class threshold tuning.
-4. **External validation:** Evaluate the trained model on an independent public benchmark (e.g., subset of ChestX-ray14 [2] or CheXpert [3]) to quantify domain shift.
-5. **ONNX export & quantization:** Export `best_model.pt` to ONNX with static INT8 quantization for lightweight deployment and measure accuracy-vs-latency trade-offs.
+2. **Deduplication & patient-level leakage control:** Run perceptual hashing (`pHash`) across `data/raw/images/` and apply `Patient ID` group splitting using the downloaded `Data_Entry_2017.csv` so follow-up radiographs never cross splits; report age, sex, and `PA`/`AP` view subgroups.
+3. **Quantitative Grad-CAM localization audit:** Benchmark predicted Grad-CAM bounding boxes against NIH ground-truth annotations in `BBox_List_2017.csv` (pointing-game accuracy and IoU) alongside qualitative shortcut auditing.
+4. **Multi-label extension & calibration:** Support `BCEWithLogitsLoss`, temperature scaling for probability calibration (ECE / Brier score), and per-class threshold tuning.
+5. **External validation & backbone ablation:** Evaluate against an independent public benchmark (e.g., subset of ChestX-ray14 [2] or CheXpert [3]) and compare `DenseNet121`, `ResNet50`, `EfficientNet-B0`, and optional `Xception` on the same held-out split.
+6. **ONNX export & quantization:** Export `best_model.pt` to ONNX with static INT8 quantization for lightweight deployment and measure accuracy-vs-latency trade-offs.
 
 ---
 
