@@ -224,6 +224,20 @@ To avoid conflating pipeline validation with clinical performance, evaluation is
 | `kaggle_pneumonia` | `798` | `0.9902` | `0.9732` | Source-homogeneous pediatric archive (shortcut audit target) |
 | `kaggle_tb` | `253` | `0.9960` | `0.6924` | Source-homogeneous TB archive (shortcut audit target) |
 
+**TABLE V. Quantitative Grad-CAM localization against NIH ground-truth bounding boxes (`BBox_List_2017.csv`, $N = 984$, `cam_thr = 0.5`).**
+
+| Class | $N$ | Pointing% | mIoU | IoU@0.10 | IoU@0.25 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `atelectasis` | `180` | `28.9%` | `0.1147` | `45.6%` | `14.4%` |
+| `cardiomegaly` | `146` | **`89.7%`** | **`0.4092`** | **`93.8%`** | **`84.9%`** |
+| `infiltration` | `123` | `25.2%` | `0.1344` | `45.5%` | `17.9%` |
+| `nodule` | `79` | `19.0%` | `0.0302` | `3.8%` | `0.0%` |
+| `pleural_effusion` | `153` | `37.9%` | `0.1791` | `56.9%` | `33.3%` |
+| `pneumonia` | `120` | `25.8%` | `0.0795` | `24.2%` | `15.0%` |
+| `pneumothorax` | `98` | `24.5%` | `0.1360` | `41.8%` | `20.4%` |
+| `tumor_mass` | `85` | `42.4%` | `0.1595` | `47.1%` | `25.9%` |
+| **Overall** | **`984`** | **`38.4%`** | **`0.1658`** | **`48.3%`** | **`28.8%`** |
+
 *Key diagnostic from unbalanced 21-class confusion matrix (`outputs/confusion_matrix.png`):* Aggressive unsmoothed inverse-frequency class weights degraded `normal` recall to `~40%` (`3,943` correct), pushing thousands of normal radiographs into NIH pathologies (`consolidation`: 1,194, `atelectasis`: 947, `emphysema`: 748, `fibrosis_interstitial`: 603). Simultaneously, recall was disproportionately high on source-isolated classes (`tuberculosis`: `113/119`, `pneumonia`: `643/756`, `hydatid_cyst`: `14/19`), indicating likely dataset-source confounding.
 
 <!-- Figure 2 — Training & Validation curves generated in outputs/figures/fig_learning_curves.png -->
