@@ -74,8 +74,13 @@ def load_manifest(manifest_path: Path, classes_path: Path):
     return class_names, splits
 
 
-def compute_pos_weight(train_rows: list[tuple[str, list[int]]], num_classes: int, device: torch.device) -> torch.Tensor:
-    """Smoothed inverse-sqrt positive class weight clamped to [1.0, 5.0] for BCEWithLogitsLoss."""
+def compute_pos_weight(
+    train_rows: list[tuple[str, list[int]]],
+    num_classes: int,
+    device: torch.device,
+    max_pos_weight: float = 3.0,
+) -> torch.Tensor:
+    """Smoothed inverse-sqrt positive class weight clamped to [1.0, max_pos_weight] for BCEWithLogitsLoss."""
     pos = np.zeros(num_classes, dtype=np.float64)
     n = max(len(train_rows), 1)
     for _, label_indices in train_rows:
@@ -84,7 +89,7 @@ def compute_pos_weight(train_rows: list[tuple[str, list[int]]], num_classes: int
     neg = np.maximum(n - pos, 1.0)
     pos = np.maximum(pos, 1.0)
     raw = np.sqrt(neg / pos)
-    clamped = np.clip(raw, 1.0, 5.0)
+    clamped = np.clip(raw, 1.0, max_pos_weight)
     return torch.tensor(clamped, dtype=torch.float32, device=device)
 
 
@@ -211,9 +216,11 @@ def main() -> None:
     parser.add_argument("--dropout", type=float, default=0.3)
     parser.add_argument("--clahe", action="store_true", help="Apply CLAHE contrast normalization.")
     parser.add_argument("--border-crop", type=float, default=0.0, help="Trim outer fraction on each side (e.g., 0.04).")
+    parser.add_argument("--max-pos-weight", type=float, default=3.0, help="Clamp positive class weight to [1.0, max_pos_weight].")
     parser.add_argument("--no-hflip", action="store_true")
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--init-from", type=str, default=None, help="Optional checkpoint path to initialize weights from for fine-tuning.")
     parser.add_argument("--save-path", type=str, default="models/best_model_multilabel.pt")
     parser.add_argument("--history-path", type=str, default="outputs/multilabel_history.json")
     args = parser.parse_args()
@@ -245,12 +252,23 @@ def main() -> None:
     model = ChestXRayModel(
         num_classes=num_classes,
         backbone=args.backbone,
-        pretrained=True,
+        pretrained=args.init_from is None,
         dropout=args.dropout,
     ).to(device)
 
-    pos_weight = compute_pos_weight(splits["train"], num_classes, device)
-    print(f"pos_weight: {[round(w, 2) for w in pos_weight.tolist()]}")
+    if args.init_from:
+        init_path = Path(args.init_from)
+        if not init_path.exists():
+            raise SystemExit(f"--init-from checkpoint not found: {init_path}")
+        init_ckpt = torch.load(init_path, map_location=device, weights_only=False)
+        missing, unexpected = model.load_state_dict(init_ckpt["model_state_dict"], strict=False)
+        print(
+            f"Initialized weights from {init_path} (ep. {init_ckpt.get('epoch')}) | "
+            f"missing={len(missing)} unexpected={len(unexpected)}"
+        )
+
+    pos_weight = compute_pos_weight(splits["train"], num_classes, device, max_pos_weight=args.max_pos_weight)
+    print(f"pos_weight (max={args.max_pos_weight}): {[round(w, 2) for w in pos_weight.tolist()]}")
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
 
     use_amp = device.type == "cuda"

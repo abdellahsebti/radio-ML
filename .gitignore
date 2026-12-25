@@ -17,11 +17,12 @@ data/processed/*
 data/cleaned/
 data/merged/
 data/multilabel/
+data/multilabel_v2/
 data/processed_telegram/
 data/external/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
-models/*.pt
+# models/*.pt  (unignored to track all checkpoints on GitHub)
 models/*.pth
 outputs/
 *.log

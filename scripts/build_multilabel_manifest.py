@@ -63,6 +63,8 @@ def collect_nih_metadata(meta_csv: Path, max_normal: int, rng: random.Random) ->
                 "source": "nih_full",
                 "image_path": img_path.as_posix(),
                 "labels": labels,
+                "patient_id": (row.get("patient_id") or "").strip(),
+                "official_split": (row.get("official_split") or "").strip().lower(),
             }
             if labels == ["normal"]:
                 normal_only.append(rec)
@@ -168,7 +170,7 @@ def main() -> None:
     parser.add_argument("--external-dir", type=str, default="data/external")
     parser.add_argument("--out-dir", type=str, default="data/multilabel")
     parser.add_argument("--min-class-count", type=int, default=50)
-    parser.add_argument("--max-normal", type=int, default=5000, help="Max normal-only images per external source (0 = no cap).")
+    parser.add_argument("--max-normal", type=int, default=20000, help="Max normal-only NIH images (0 = no cap). Keeps more healthy lungs.")
     parser.add_argument("--val-ratio", type=float, default=0.15)
     parser.add_argument("--test-ratio", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
@@ -180,11 +182,11 @@ def main() -> None:
     records: list[dict[str, object]] = []
     records.extend(collect_telegram(Path(args.telegram_csv)))
     records.extend(collect_nih_metadata(Path(args.nih_meta), args.max_normal, rng))
-    records.extend(collect_kaggle_pneumonia(ext_root / "kaggle_pneumonia", min(args.max_normal, 1000) if args.max_normal > 0 else 0, rng))
-    records.extend(collect_kaggle_tb(ext_root / "kaggle_tb", min(args.max_normal, 1000) if args.max_normal > 0 else 0, rng))
+    records.extend(collect_kaggle_pneumonia(ext_root / "kaggle_pneumonia", min(args.max_normal, 1500) if args.max_normal > 0 else 0, rng))
+    records.extend(collect_kaggle_tb(ext_root / "kaggle_tb", min(args.max_normal, 1500) if args.max_normal > 0 else 0, rng))
 
     if not records:
-        raise SystemExit("No records collected. Verify data/external/nih_full/nih_metadata.csv exists.")
+        raise SystemExit("No records collected. Verify data/external/nih_full/nih_metadata_verified.csv exists.")
 
     raw_label_counts: Counter[str] = Counter()
     for r in records:
@@ -205,10 +207,37 @@ def main() -> None:
         r["labels"] = kept_labels
         filtered.append(r)
 
-    rng.shuffle(filtered)
-    n_total = len(filtered)
-    n_test = int(round(n_total * args.test_ratio))
-    n_val = int(round(n_total * args.val_ratio))
+    # Patient-grouped splitting for NIH (zero patient leakage across train/val/test)
+    nih_train_pids = sorted({
+        str(r.get("patient_id", ""))
+        for r in filtered
+        if r.get("source") == "nih_full" and r.get("official_split") != "test" and r.get("patient_id")
+    })
+    rng.shuffle(nih_train_pids)
+    n_nih_val_pids = int(round(len(nih_train_pids) * args.val_ratio))
+    nih_val_pid_set = set(nih_train_pids[:n_nih_val_pids])
+
+    non_nih = [r for r in filtered if r.get("source") != "nih_full"]
+    rng.shuffle(non_nih)
+    n_nn = len(non_nih)
+    n_nn_test = int(round(n_nn * args.test_ratio))
+    n_nn_val = int(round(n_nn * args.val_ratio))
+    non_nih_split_map: dict[int, str] = {}
+    for i, r in enumerate(non_nih):
+        non_nih_split_map[id(r)] = "test" if i < n_nn_test else ("val" if i < n_nn_test + n_nn_val else "train")
+
+    assigned: list[tuple[str, dict[str, object]]] = []
+    for r in filtered:
+        if r.get("source") == "nih_full":
+            if r.get("official_split") == "test":
+                split = "test"
+            elif str(r.get("patient_id", "")) in nih_val_pid_set:
+                split = "val"
+            else:
+                split = "train"
+        else:
+            split = non_nih_split_map[id(r)]
+        assigned.append((split, r))
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -223,13 +252,7 @@ def main() -> None:
     with open(manifest_path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["id", "split", "source", "image_path", "labels"])
         writer.writeheader()
-        for i, r in enumerate(filtered):
-            if i < n_test:
-                split = "test"
-            elif i < n_test + n_val:
-                split = "val"
-            else:
-                split = "train"
+        for split, r in assigned:
             labels: list[str] = r["labels"]  # type: ignore[assignment]
             if len(labels) > 1:
                 multi_label_count += 1
