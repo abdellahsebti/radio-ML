@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import random
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -223,6 +224,7 @@ def main() -> None:
     parser.add_argument("--init-from", type=str, default=None, help="Optional checkpoint path to initialize weights from for fine-tuning.")
     parser.add_argument("--save-path", type=str, default="models/best_model_multilabel.pt")
     parser.add_argument("--history-path", type=str, default="outputs/multilabel_history.json")
+    parser.add_argument("--backup-dir", type=str, default=None, help="Optional folder (e.g. Google Drive) to copy best checkpoint and history after every epoch.")
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -285,6 +287,11 @@ def main() -> None:
     history_path = Path(args.history_path)
     history_path.parent.mkdir(parents=True, exist_ok=True)
 
+    backup_dir = Path(args.backup_dir) if args.backup_dir else None
+    if backup_dir is not None:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        print(f"Auto-backup enabled -> {backup_dir}")
+
     best_score = -1.0
     no_improve = 0
     history: list[dict] = []
@@ -303,6 +310,8 @@ def main() -> None:
         history.append({"epoch": epoch, "train": train_metrics, "val": val_metrics})
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
+        if backup_dir is not None:
+            shutil.copy2(history_path, backup_dir / history_path.name)
 
         score = val_metrics["auc"] if val_metrics["auc"] is not None else val_metrics["f1"]
         auc_str = f"{val_metrics['auc']:.4f}" if val_metrics["auc"] is not None else "n/a"
@@ -333,6 +342,9 @@ def main() -> None:
                 save_path,
             )
             print(f"  -> Saved new best multi-label checkpoint to {save_path}")
+            if backup_dir is not None:
+                shutil.copy2(save_path, backup_dir / save_path.name)
+                print(f"  -> Backed up checkpoint to {backup_dir / save_path.name}")
         else:
             no_improve += 1
             if no_improve >= args.patience:
