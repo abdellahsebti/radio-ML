@@ -311,7 +311,10 @@ def main() -> None:
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
         if backup_dir is not None:
-            shutil.copy2(history_path, backup_dir / history_path.name)
+            hist_dst = backup_dir / history_path.name
+            if history_path.resolve() != hist_dst.resolve():
+                shutil.copy2(history_path, hist_dst)
+            print(f"  -> Backed up train history to {hist_dst}")
 
         score = val_metrics["auc"] if val_metrics["auc"] is not None else val_metrics["f1"]
         auc_str = f"{val_metrics['auc']:.4f}" if val_metrics["auc"] is not None else "n/a"

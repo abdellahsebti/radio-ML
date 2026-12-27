@@ -67,6 +67,8 @@ def ensure_packages() -> None:
 
 
 def has_kaggle_creds() -> bool:
+    if os.environ.get("KAGGLE_API_TOKEN"):
+        return True
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
         return True
     return (Path.home() / ".kaggle" / "kaggle.json").is_file()
